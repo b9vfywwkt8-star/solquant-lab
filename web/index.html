@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SolQuant Lab — Solana DeFi Backtester &amp; CLMM Risk Simulator</title>
+<style>
+  :root { --bg:#070b14; --card:#0f172a; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --green:#34d399; --red:#fb7185; --amber:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:18px 28px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; background:#0b1120; }
+  h1 { margin:0; font-size:20px; color:#fff; }
+  .badge { font-size:12px; padding:4px 10px; border-radius:999px; background:#083344; color:var(--accent); border:1px solid #155e75; }
+  main { max-width:1240px; margin:22px auto; padding:0 20px 40px; display:grid; gap:18px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+  label { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); }
+  select, input, button { background:#020617; color:var(--text); border:1px solid #334155; border-radius:8px; padding:8px 10px; font-size:13px; }
+  button { background:linear-gradient(135deg,#0891b2,#2563eb); border:none; color:#fff; font-weight:600; cursor:pointer; }
+  button:hover { opacity:0.92; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-top:14px; }
+  .kpi { background:#020617; border:1px solid var(--border); border-radius:10px; padding:12px; }
+  .kpi .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; }
+  .kpi .val { font-size:20px; font-weight:700; margin-top:4px; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:12px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-weight:600; }
+  svg { width:100%; height:220px; background:#020617; border-radius:10px; border:1px solid var(--border); margin-top:12px; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>SolQuant Lab — Solana DeFi Backtester &amp; CLMM Risk Lab</h1>
+    <div style="font-size:12px;color:var(--muted);margin-top:3px;">Powered by Live CoinGecko &amp; GeckoTerminal Solana Pool OHLCV Telemetry · Strictly Read-Only Simulation</div>
+  </div>
+  <span class="badge">Superteam Earn · Trading &amp; Financial Markets</span>
+</header>
+<main>
+  <section class="card">
+    <h2 style="margin:0 0 12px;font-size:16px;">1. Live Solana Pool Backtester (Real OHLCV Candles)</h2>
+    <div class="row">
+      <label>Solana Pool (GeckoTerminal)
+        <select id="poolSelect" style="min-width:280px;"></select>
+      </label>
+      <label>Strategy
+        <select id="strategy">
+          <option value="ema_cross">EMA 8/21 Trend Crossover</option>
+          <option value="rsi_reversion">RSI 14 Mean Reversion</option>
+          <option value="breakout">Donchian 16-Bar Breakout</option>
+          <option value="buy_hold">Buy &amp; Hold Benchmark</option>
+        </select>
+      </label>
+      <label>Timeframe
+        <select id="timeframe">
+          <option value="hour">1H (7 Days)</option>
+          <option value="day">1D (90 Days)</option>
+        </select>
+      </label>
+      <label>DEX Fee + Slippage (bps)
+        <input id="feeBps" type="number" value="25" style="width:90px;" />
+      </label>
+      <button onclick="runBacktestUI()">Run Live Backtest</button>
+    </div>
+    <div id="btKpis" class="kpis"></div>
+    <svg id="equityChart" viewBox="0 0 900 220"></svg>
+    <div id="btStatus" class="note">Loading live Solana trending pools from CoinGecko/GeckoTerminal...</div>
+  </section>
+
+  <section class="card">
+    <h2 style="margin:0 0 12px;font-size:16px;">2. Concentrated Liquidity (Orca / Raydium CLMM) Impermanent Loss &amp; Fee-APR Lab</h2>
+    <div class="row">
+      <label>Lower Range (%)<input id="lowPct" type="number" value="-20" style="width:95px;" /></label>
+      <label>Upper Range (%)<input id="highPct" type="number" value="25" style="width:95px;" /></label>
+      <label>Deposit (USD)<input id="depositUsd" type="number" value="1000" style="width:105px;" /></label>
+      <label>Fee Tier (%)<input id="feeTier" type="number" step="0.05" value="0.25" style="width:90px;" /></label>
+      <label>Horizon (Days)<input id="holdDays" type="number" value="30" style="width:90px;" /></label>
+      <button onclick="runClmmUI()">Simulate CLMM Position</button>
+    </div>
+    <div id="clmmKpis" class="kpis"></div>
+    <table id="clmmTable">
+      <thead><tr><th>Price Shock</th><th>In Range?</th><th>HODL Value</th><th>LP Value (No Fees)</th><th>Impermanent Loss</th><th>Est. Fees</th><th>Net LP vs HODL</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+</main>
+<script>
+let POOLS = [];
+async function loadPools() {
+  const res = await fetch('/api/pools?feed=trending');
+  const data = await res.json();
+  POOLS = data.pools || [];
+  const sel = document.getElementById('poolSelect');
+  sel.innerHTML = POOLS.map((p, idx) => `<option value="${idx}">${p.name} (${p.dex}) — TVL $${Math.round(p.reserve_usd).toLocaleString()}</option>`).join('');
+  if (POOLS.length) { runBacktestUI(); runClmmUI(); }
+}
+async function runBacktestUI() {
+  const p = POOLS[document.getElementById('poolSelect').value || 0];
+  if (!p) return;
+  document.getElementById('btStatus').textContent = `Fetching real OHLCV candles for ${p.name}...`;
+  const strat = document.getElementById('strategy').value;
+  const tf = document.getElementById('timeframe').value;
+  const fee = document.getElementById('feeBps').value;
+  const res = await fetch(`/api/backtest?pool=${encodeURIComponent(p.pool_address)}&strategy=${strat}&timeframe=${tf}&fee_bps=${fee}`);
+  const d = await res.json();
+  if (d.error) { document.getElementById('btStatus').textContent = 'Error: ' + d.error; return; }
+  document.getElementById('btKpis').innerHTML = `
+    <div class="kpi"><div class="lbl">Final Equity ($1k)</div><div class="val">$${d.final_equity_usd}</div></div>
+    <div class="kpi"><div class="lbl">Strategy Return</div><div class="val ${d.total_return_pct>=0?'pos':'neg'}">${d.total_return_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Buy &amp; Hold</div><div class="val ${d.benchmark_buy_hold_pct>=0?'pos':'neg'}">${d.benchmark_buy_hold_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val">${d.sharpe_ratio} / ${d.sortino_ratio}</div></div>
+    <div class="kpi"><div class="lbl">Max Drawdown</div><div class="val neg">-${d.max_drawdown_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Win Rate (${d.closed_trades} trades)</div><div class="val">${d.win_rate_pct}%</div></div>`;
+  const pts = d.equity_curve || [];
+  if (pts.length > 1) {
+    const vals = pts.map(x => x.equity);
+    const mn = Math.min(...vals), mx = Math.max(...vals);
+    const span = Math.max(mx - mn, 1e-6);
+    const path = pts.map((pt, i) => {
+      const x = 20 + (i / (pts.length - 1)) * 860;
+      const y = 195 - ((pt.equity - mn) / span) * 165;
+      return `${i===0?'M':'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    document.getElementById('equityChart').innerHTML = `<path d="${path}" fill="none" stroke="#22d3ee" stroke-width="2.5"/><text x="24" y="22" fill="#94a3b8" font-size="12">Equity Curve (${d.candles_count} candles · Min $${mn.toFixed(2)} · Max $${mx.toFixed(2)})</text>`;
+  }
+  document.getElementById('btStatus').textContent = `Simulated ${d.candles_count} real CoinGecko/GeckoTerminal candles for ${p.name} (read-only simulation, zero live execution).`;
+}
+async function runClmmUI() {
+  const p = POOLS[document.getElementById('poolSelect').value || 0];
+  if (!p) return;
+  const q = new URLSearchParams({
+    price: p.price_usd || 1.0,
+    lower_pct: document.getElementById('lowPct').value,
+    upper_pct: document.getElementById('highPct').value,
+    deposit: document.getElementById('depositUsd').value,
+    tvl: p.reserve_usd || 500000,
+    vol24: p.volume_24h_usd || 250000,
+    fee_pct: document.getElementById('feeTier').value,
+    days: document.getElementById('holdDays').value,
+  });
+  const res = await fetch('/api/clmm?' + q.toString());
+  const d = await res.json();
+  document.getElementById('clmmKpis').innerHTML = `
+    <div class="kpi"><div class="lbl">Capital Efficiency</div><div class="val">${d.capital_efficiency_x}x</div></div>
+    <div class="kpi"><div class="lbl">Est. Fee APR</div><div class="val pos">${d.est_fee_apr_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Lower Bound</div><div class="val">$${d.range_lower_price}</div></div>
+    <div class="kpi"><div class="lbl">Upper Bound</div><div class="val">$${d.range_upper_price}</div></div>`;
+  document.querySelector('#clmmTable tbody').innerHTML = (d.scenarios || []).map(s => `
+    <tr>
+      <td>${s.price_shock_pct > 0 ? '+' : ''}${s.price_shock_pct}%</td>
+      <td>${s.in_range ? '<span class="pos">YES</span>' : '<span class="neg">OUT</span>'}</td>
+      <td>$${s.hodl_value_usd}</td>
+      <td>$${s.lp_value_no_fees_usd}</td>
+      <td class="${s.impermanent_loss_pct < 0 ? 'neg' : ''}">${s.impermanent_loss_pct}%</td>
+      <td class="pos">+$${s.est_fees_usd}</td>
+      <td class="${s.net_vs_hodl_usd >= 0 ? 'pos' : 'neg'}">${s.net_vs_hodl_usd >= 0 ? '+' : ''}$${s.net_vs_hodl_usd}</td>
+    </tr>`).join('');
+}
+loadPools();
+</script>
+</body>
+</html>
